@@ -1,4 +1,4 @@
-const CACHE = "garde-aa-v2";
+const CACHE = "garde-aa-v3";
 const ASSETS = ["./", "./index.html", "./logic.py", "./manifest.json"];
 
 self.addEventListener("install", (e) => {
@@ -16,7 +16,7 @@ self.addEventListener("activate", (e) => {
 });
 
 self.addEventListener("fetch", (e) => {
-  if (e.request.url.includes("supabase.co")) return;
+  if (!e.request.url.startsWith(self.location.origin)) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {
