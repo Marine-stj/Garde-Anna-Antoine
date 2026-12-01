@@ -107,11 +107,21 @@
     }
 
     async function initPython() {
-      pyodide = await loadPyodide();
-      const code = await (await fetch("./logic.py")).text();
-      pyodide.runPython(code);
-      document.getElementById("py-status").textContent = "Python prêt ✓";
-      renderWeek();
+      const statusEl = document.getElementById("py-status");
+      try {
+        pyodide = await loadPyodide({
+          indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/"
+        });
+        const resp = await fetch("./logic.py?v=4");
+        if (!resp.ok) throw new Error("logic.py HTTP " + resp.status);
+        const code = await resp.text();
+        pyodide.runPython(code);
+        statusEl.textContent = "Python prêt ✓";
+        renderWeek();
+      } catch (err) {
+        console.error(err);
+        statusEl.textContent = "Err Python : " + (err.message || err);
+      }
     }
 
     function fallbackDefaultDay(dateStr) {
