@@ -1,0 +1,9 @@
+{
+  "name": "Garde Anna & Antoine",
+  "short_name": "Garde A&A",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f172a",
+  "icons": []
+}
