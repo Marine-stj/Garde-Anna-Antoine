@@ -12,15 +12,20 @@
 </head>
 <body class="bg-slate-50 text-slate-900 pb-24 select-none">
 
-  <!-- Écran de connexion Magic Link -->
+  <!-- Écran de connexion Email + Mot de passe (compatible Face ID / Trousseau iOS) -->
   <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-6">
-    <div class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
-      <h1 class="text-xl font-bold">Garde Anna & Antoine</h1>
-      <p class="text-sm text-slate-500">Entre ton email (Marine ou Guillaume) pour recevoir un lien de connexion.</p>
-      <input id="email-input" type="email" placeholder="prenom@exemple.fr" class="w-full border rounded-xl px-3 py-2.5 text-sm" />
-      <button id="login-btn" class="w-full bg-slate-900 text-white rounded-xl py-2.5 font-medium text-sm">Envoyer le lien magique</button>
-      <p id="auth-msg" class="text-xs text-emerald-600 hidden"></p>
-    </div>
+    <form id="auth-form" autocomplete="on" class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
+      <div>
+        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v3</span></h1>
+        <p class="text-sm text-slate-500 mt-1">Connecte-toi pour accéder au planning synchronisé.</p>
+      </div>
+      <div class="space-y-3">
+        <input id="email-input" name="email" type="email" autocomplete="username" required placeholder="prenom@exemple.fr" class="w-full border rounded-xl px-3 py-2.5 text-sm" />
+        <input id="password-input" name="password" type="password" autocomplete="current-password" required placeholder="Mot de passe" class="w-full border rounded-xl px-3 py-2.5 text-sm" />
+      </div>
+      <button id="login-btn" type="submit" class="w-full bg-slate-900 text-white rounded-xl py-2.5 font-medium text-sm">Se connecter</button>
+      <p id="auth-msg" class="text-xs text-rose-600 hidden"></p>
+    </form>
   </div>
 
   <!-- Application principale -->
@@ -31,7 +36,10 @@
         <div id="week-label" class="font-bold text-sm">Semaine</div>
         <div id="py-status" class="text-[11px] text-slate-400">Chargement Python…</div>
       </div>
-      <button id="next-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">→</button>
+      <div class="flex items-center gap-1.5">
+        <button id="next-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">→</button>
+        <button id="logout-btn" title="Déconnexion" class="px-2 py-1.5 rounded-lg text-slate-400 text-xs">⏻</button>
+      </div>
     </header>
 
     <!-- Bandeau À ne pas oublier (semaine en cours uniquement) -->
@@ -59,8 +67,9 @@
   <script type="module">
     import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-    // 👇 COLLE TES 2 CLÉS SUPABASE ICI
-    const SUPABASE_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co";
+    // 👇 COLLE TON URL (sans "/" à la fin) ET TA CLÉ PUBLIQUE
+    const RAW_URL = "Thttps://zhvsrbaverwbgvxpauwd.supabase.co/rest/v1/";
+    const SUPABASE_URL = RAW_URL.trim().replace(/\/+$/, "").replace(/\/(auth|rest)\/v1$/, "");
     const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -91,7 +100,10 @@
     }
 
     function fmtISO(d) {
-      return d.toISOString().slice(0, 10);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
     }
 
     async function initPython() {
@@ -133,6 +145,7 @@
       document.getElementById("week-label").textContent =
         `${currentMonday.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} – ${end.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}`;
 
+      const isThisWeek = fmtISO(currentMonday) === fmtISO(getMonday(new Date()));
       let pendingTodos = [];
 
       for (let i = 0; i < 5; i++) {
@@ -142,9 +155,11 @@
         const day = getDayData(key);
         const label = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "short" });
 
-        (day.reminders || []).forEach((r, idx) => {
-          if (!r.done) pendingTodos.push({ key, label, idx, text: r.text });
-        });
+        if (isThisWeek) {
+          (day.reminders || []).forEach((r, idx) => {
+            if (!r.done) pendingTodos.push({ key, label, idx, text: r.text });
+          });
+        }
 
         let warnings = [];
         if (pyodide) warnings = JSON.parse(pyodide.globals.get("validate_day")(JSON.stringify(day)));
@@ -185,7 +200,7 @@
         list.appendChild(card);
       }
 
-      if (pendingTodos.length) {
+      if (isThisWeek && pendingTodos.length) {
         todoBanner.classList.remove("hidden");
         pendingTodos.forEach((t) => {
           const row = document.createElement("button");
@@ -205,7 +220,7 @@
 
     function openDrawer(key) {
       editingDay = JSON.parse(JSON.stringify(getDayData(key)));
-      document.getElementById("drawer-title").textContent = new Date(key).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+      document.getElementById("drawer-title").textContent = new Date(key + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
       renderDrawerBody();
       document.getElementById("drawer").classList.remove("hidden");
     }
@@ -254,13 +269,13 @@
           <div class="font-semibold text-xs text-slate-500">RAPPELS DU JOUR</div>
           <div class="flex gap-2">
             <input id="new-rem" placeholder="Ex: Sortie anticipée Anna" class="border rounded-xl px-3 py-1.5 text-xs flex-1" />
-            <button id="add-rem" class="bg-slate-200 px-3 rounded-xl text-xs font-bold">+</button>
+            <button id="add-rem" type="button" class="bg-slate-200 px-3 rounded-xl text-xs font-bold">+</button>
           </div>
           <div id="rem-items" class="space-y-1">
             ${(editingDay.reminders || []).map((r, i) => `
               <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg text-xs">
                 <label class="flex items-center gap-2"><input type="checkbox" data-i="${i}" class="rem-chk" ${r.done ? "checked" : ""}/> ${r.text}</label>
-                <button data-i="${i}" class="rem-del text-rose-500 font-bold">✕</button>
+                <button type="button" data-i="${i}" class="rem-del text-rose-500 font-bold">✕</button>
               </div>`).join("")}
           </div>
         </div>
@@ -303,27 +318,40 @@
     document.getElementById("close-drawer").onclick = () => document.getElementById("drawer").classList.add("hidden");
     document.getElementById("prev-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() - 7); renderWeek(); };
     document.getElementById("next-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() + 7); renderWeek(); };
-
-    // Auth Magic Link
-    document.getElementById("login-btn").onclick = async () => {
-      const email = document.getElementById("email-input").value.trim();
-      const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.href } });
-      const msg = document.getElementById("auth-msg");
-      msg.classList.remove("hidden");
-      msg.textContent = error ? "Erreur : " + error.message : "Lien envoyé ! Ouvre ton email sur cet iPhone.";
+    document.getElementById("logout-btn").onclick = async () => {
+      await supabase.auth.signOut();
+      location.reload();
     };
 
-    async function boot() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        document.getElementById("auth-screen").classList.remove("hidden");
-        return;
+    // Connexion Email + Mot de passe
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById("login-btn");
+      const msg = document.getElementById("auth-msg");
+      const email = document.getElementById("email-input").value.trim();
+      const password = document.getElementById("password-input").value;
+
+      btn.disabled = true;
+      btn.textContent = "Connexion…";
+      msg.classList.add("hidden");
+
+      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) {
+        msg.textContent = "Erreur : " + error.message;
+        msg.classList.remove("hidden");
+        btn.disabled = false;
+        btn.textContent = "Se connecter";
+      } else {
+        document.getElementById("auth-screen").classList.add("hidden");
+        startApp();
       }
+    });
+
+    async function startApp() {
       document.getElementById("app-screen").classList.remove("hidden");
       await loadDays();
-      initPython();
+      if (!pyodide) initPython();
 
-      // Synchro temps réel entre vos deux iPhones
       supabase.channel("days-sync")
         .on("postgres_changes", { event: "*", schema: "public", table: "days" }, (payload) => {
           if (payload.new?.date_key) {
@@ -332,6 +360,15 @@
           }
         })
         .subscribe();
+    }
+
+    async function boot() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        document.getElementById("auth-screen").classList.remove("hidden");
+        return;
+      }
+      startApp();
     }
     boot();
   </script>
