@@ -83,3 +83,17 @@ def validate_day(day_json: str) -> str:
             elif count > 1:
                 warnings.append(f"{label} : {kid} en double")
     return json.dumps(warnings)
+def is_day_complete(day_json: str) -> bool:
+    day = json.loads(day_json)
+    if day.get("mode") != "normal":
+        return True
+    has_work = bool(
+        day.get("marine", {}).get("am")
+        and day.get("marine", {}).get("pm")
+        and day.get("guillaume", {}).get("am")
+        and day.get("guillaume", {}).get("pm")
+    )
+    if not has_work:
+        return False
+    warnings = json.loads(validate_day(day_json))
+    return len(warnings) == 0
