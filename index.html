@@ -2,9 +2,9 @@
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Garde Anna & Antoine</title>
   <link rel="manifest" href="manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
@@ -12,11 +12,11 @@
 </head>
 <body class="bg-slate-50 text-slate-900 pb-24 select-none">
 
-  <!-- Écran de connexion Email + Mot de passe (compatible Face ID / Trousseau iOS) -->
+  <!-- Écran de connexion Email + Mot de passe -->
   <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-6">
     <form id="auth-form" autocomplete="on" class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
       <div>
-        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v3</span></h1>
+        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v4</span></h1>
         <p class="text-sm text-slate-500 mt-1">Connecte-toi pour accéder au planning synchronisé.</p>
       </div>
       <div class="space-y-3">
@@ -30,15 +30,15 @@
 
   <!-- Application principale -->
   <div id="app-screen" class="hidden max-w-md mx-auto">
-    <header class="sticky top-0 z-20 bg-white/90 backdrop-blur border-b px-4 py-3 flex items-center justify-between">
-      <button id="prev-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">←</button>
-      <div class="text-center">
-        <div id="week-label" class="font-bold text-sm">Semaine</div>
+    <header style="padding-top: max(14px, env(safe-area-inset-top));" class="sticky top-0 z-20 bg-white border-b border-slate-200 px-4 pb-3 flex items-center justify-between shadow-xs">
+      <button id="prev-week" class="w-10 h-10 rounded-xl bg-slate-100 active:bg-slate-200 text-base font-bold flex items-center justify-center">←</button>
+      <div class="text-center px-2">
+        <div id="week-label" class="font-bold text-base text-slate-900">Semaine</div>
         <div id="py-status" class="text-[11px] text-slate-400">Chargement Python…</div>
       </div>
       <div class="flex items-center gap-1.5">
-        <button id="next-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">→</button>
-        <button id="logout-btn" title="Déconnexion" class="px-2 py-1.5 rounded-lg text-slate-400 text-xs">⏻</button>
+        <button id="next-week" class="w-10 h-10 rounded-xl bg-slate-100 active:bg-slate-200 text-base font-bold flex items-center justify-center">→</button>
+        <button id="logout-btn" title="Déconnexion" class="w-8 h-10 rounded-xl text-slate-400 text-xs flex items-center justify-center">⏻</button>
       </div>
     </header>
 
@@ -67,9 +67,7 @@
   <script type="module">
     import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-    // 👇 COLLE TON URL (sans "/" à la fin) ET TA CLÉ PUBLIQUE
-    const RAW_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co/rest/v1/";
-    const SUPABASE_URL = RAW_URL.trim().replace(/\/+$/, "").replace(/\/(auth|rest)\/v1$/, "");
+    const SUPABASE_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -79,8 +77,10 @@
     let daysMap = {};
     let currentMonday = getMonday(new Date());
     let editingDay = null;
+    let splitMarine = false;
+    let splitGuillaume = false;
 
-    const STATUSES = ["Bureau", "TT", "Maison", "Cours", "Dépl.", "Congés"];
+    const STATUSES = ["", "Bureau", "TT", "Maison", "Cours", "Dépl.", "Congés"];
     const ROUTES = ["", "Anna", "Antoine", "Anna ➔ Antoine", "Antoine ➔ Anna"];
     const MODES = [
       { id: "normal", label: "Normal (École/Nacira)" },
@@ -114,13 +114,56 @@
       renderWeek();
     }
 
+    function fallbackDefaultDay(dateStr) {
+      const wd = new Date(dateStr + "T12:00:00").getDay();
+      if (wd === 3) {
+        return {
+          date: dateStr,
+          marine: { am: "Maison", pm: "Maison", note: "" },
+          guillaume: { am: "Bureau", pm: "Bureau", note: "" },
+          mode: "maison_marine",
+          morning: { marine: "", guillaume: "" },
+          evening: { marine: "", guillaume: "" },
+          reminders: []
+        };
+      }
+      return {
+        date: dateStr,
+        marine: { am: "", pm: "", note: "" },
+        guillaume: { am: "", pm: "", note: "" },
+        mode: "normal",
+        morning: { marine: "", guillaume: "" },
+        evening: { marine: "", guillaume: "" },
+        reminders: []
+      };
+    }
+
     function getDayData(dateStr) {
       if (daysMap[dateStr]) return daysMap[dateStr];
       if (pyodide) {
         const res = pyodide.globals.get("get_default_day")(dateStr);
         return JSON.parse(JSON.stringify(res.toJs({ dict_converter: Object.fromEntries })));
       }
-      return { date: dateStr, marine: { am: "Bureau", pm: "Bureau", note: "" }, guillaume: { am: "TT", pm: "TT", note: "" }, mode: "normal", morning: { marine: "", guillaume: "" }, evening: { marine: "", guillaume: "" }, reminders: [] };
+      return fallbackDefaultDay(dateStr);
+    }
+
+    function runRules(dayObj, changedPerson) {
+      if (pyodide) {
+        const out = pyodide.globals.get("apply_status_rules")(JSON.stringify(dayObj), changedPerson);
+        return JSON.parse(out);
+      }
+      // Secours JS identique si Python finit de charger
+      if (dayObj.mode !== "normal") return dayObj;
+      if (changedPerson === "marine") {
+        if (dayObj.marine.am === "Bureau") dayObj.morning.marine = "Anna";
+        else if (dayObj.marine.am === "TT") { dayObj.morning.marine = "Antoine"; dayObj.morning.guillaume = "Anna"; }
+        if (dayObj.marine.pm === "Bureau") dayObj.evening.marine = "Anna";
+        else if (dayObj.marine.pm === "TT") { dayObj.evening.marine = "Antoine"; dayObj.evening.guillaume = "Anna"; }
+      } else if (changedPerson === "guillaume") {
+        if (dayObj.guillaume.am === "TT") dayObj.morning.guillaume = "Antoine";
+        if (dayObj.guillaume.pm === "TT") dayObj.evening.guillaume = "Antoine";
+      }
+      return dayObj;
     }
 
     async function loadDays() {
@@ -130,7 +173,8 @@
     }
 
     function fmtWork(p) {
-      return p.am === p.pm ? p.am : `Mat ${p.am} ➔ Apr ${p.pm}`;
+      if (!p.am && !p.pm) return "—";
+      return p.am === p.pm ? p.am : `Mat ${p.am || "—"} ➔ Apr ${p.pm || "—"}`;
     }
 
     function renderWeek() {
@@ -175,11 +219,14 @@
 
         let trajetsHTML = "";
         if (day.mode === "normal") {
-          trajetsHTML = `
-            <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t">
-              <div><span class="text-slate-400">Matin :</span><br><b>M:</b> ${day.morning.marine || "—"}<br><b>G:</b> ${day.morning.guillaume || "—"}</div>
-              <div><span class="text-slate-400">Soir :</span><br><b>M:</b> ${day.evening.marine || "—"}<br><b>G:</b> ${day.evening.guillaume || "—"}</div>
-            </div>`;
+          const hasAnyInfo = day.marine.am || day.guillaume.am || day.morning.marine || day.morning.guillaume || day.evening.marine || day.evening.guillaume;
+          if (hasAnyInfo) {
+            trajetsHTML = `
+              <div class="grid grid-cols-2 gap-2 text-xs pt-1.5 border-t border-slate-100">
+                <div><span class="text-slate-400">Matin :</span><br><b>M:</b> ${day.morning.marine || "—"}<br><b>G:</b> ${day.morning.guillaume || "—"}</div>
+                <div><span class="text-slate-400">Soir :</span><br><b>M:</b> ${day.evening.marine || "—"}<br><b>G:</b> ${day.evening.guillaume || "—"}</div>
+              </div>`;
+          }
         } else {
           const mLabel = MODES.find((m) => m.id === day.mode)?.label || day.mode;
           trajetsHTML = `<div class="text-xs font-medium bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-xl">${mLabel}</div>`;
@@ -191,8 +238,8 @@
             ${warnings.length ? `<span class="text-[11px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">⚠ ${warnings[0]}</span>` : ""}
           </div>
           <div class="flex flex-wrap gap-1.5 text-xs">
-            <span class="bg-pink-50 text-pink-800 px-2 py-0.5 rounded-lg"><b>Marine:</b> ${fmtWork(day.marine)}</span>
-            <span class="bg-sky-50 text-sky-800 px-2 py-0.5 rounded-lg"><b>Guillaume:</b> ${fmtWork(day.guillaume)}</span>
+            <span class="bg-pink-50 text-pink-800 px-2.5 py-0.5 rounded-lg"><b>Marine:</b> ${fmtWork(day.marine)}</span>
+            <span class="bg-sky-50 text-sky-800 px-2.5 py-0.5 rounded-lg"><b>Guillaume:</b> ${fmtWork(day.guillaume)}</span>
           </div>
           ${trajetsHTML}
           ${doneChips ? `<div class="flex flex-wrap gap-1 pt-1">${doneChips}</div>` : ""}
@@ -220,6 +267,8 @@
 
     function openDrawer(key) {
       editingDay = JSON.parse(JSON.stringify(getDayData(key)));
+      splitMarine = editingDay.marine.am !== editingDay.marine.pm;
+      splitGuillaume = editingDay.guillaume.am !== editingDay.guillaume.pm;
       document.getElementById("drawer-title").textContent = new Date(key + "T12:00:00").toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
       renderDrawerBody();
       document.getElementById("drawer").classList.remove("hidden");
@@ -227,41 +276,68 @@
 
     function renderDrawerBody() {
       const b = document.getElementById("drawer-body");
-      const select = (opts, val, cls) =>
-        `<select class="${cls} border rounded-lg px-2 py-1.5 text-xs bg-white w-full">${opts.map((o) => `<option value="${o}" ${o === val ? "selected" : ""}>${o || "—"}</option>`).join("")}</select>`;
+      const select = (opts, val, idOrCls, placeholder = "—") =>
+        `<select class="${idOrCls} border rounded-lg px-2 py-2 text-xs bg-white w-full">${opts.map((o) => `<option value="${o}" ${o === val ? "selected" : ""}>${o || placeholder}</option>`).join("")}</select>`;
 
       b.innerHTML = `
-        <div class="space-y-2">
+        <div class="space-y-1.5">
           <div class="font-semibold text-xs text-slate-500">MODE DE LA JOURNÉE</div>
           <select id="ed-mode" class="border rounded-xl px-3 py-2 w-full text-sm bg-white">
             ${MODES.map((m) => `<option value="${m.id}" ${m.id === editingDay.mode ? "selected" : ""}>${m.label}</option>`).join("")}
           </select>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div class="space-y-1.5">
-            <div class="font-semibold text-xs text-pink-700">Marine (Matin / Aprem)</div>
-            ${select(STATUSES, editingDay.marine.am, "ed-m-am")}
-            ${select(STATUSES, editingDay.marine.pm, "ed-m-pm")}
+        <div class="space-y-3 pt-1">
+          <!-- Bloc Marine -->
+          <div class="bg-pink-50/60 border border-pink-100 rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-xs text-pink-800">Marine</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                <input id="chk-split-m" type="checkbox" ${splitMarine ? "checked" : ""} class="rounded" />
+                Matin ≠ Aprem
+              </label>
+            </div>
+            ${splitMarine ? `
+              <div class="grid grid-cols-2 gap-2">
+                <div><span class="text-[10px] text-slate-500">Matin</span>${select(STATUSES, editingDay.marine.am, "ed-m-am", "Choisir…")}</div>
+                <div><span class="text-[10px] text-slate-500">Après-midi</span>${select(STATUSES, editingDay.marine.pm, "ed-m-pm", "Choisir…")}</div>
+              </div>
+            ` : `
+              <div>${select(STATUSES, editingDay.marine.am, "ed-m-day", "Journée entière…")}</div>
+            `}
           </div>
-          <div class="space-y-1.5">
-            <div class="font-semibold text-xs text-sky-700">Guillaume (Matin / Aprem)</div>
-            ${select(STATUSES, editingDay.guillaume.am, "ed-g-am")}
-            ${select(STATUSES, editingDay.guillaume.pm, "ed-g-pm")}
+
+          <!-- Bloc Guillaume -->
+          <div class="bg-sky-50/60 border border-sky-100 rounded-xl p-3 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-xs text-sky-800">Guillaume</span>
+              <label class="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                <input id="chk-split-g" type="checkbox" ${splitGuillaume ? "checked" : ""} class="rounded" />
+                Matin ≠ Aprem
+              </label>
+            </div>
+            ${splitGuillaume ? `
+              <div class="grid grid-cols-2 gap-2">
+                <div><span class="text-[10px] text-slate-500">Matin</span>${select(STATUSES, editingDay.guillaume.am, "ed-g-am", "Choisir…")}</div>
+                <div><span class="text-[10px] text-slate-500">Après-midi</span>${select(STATUSES, editingDay.guillaume.pm, "ed-g-pm", "Choisir…")}</div>
+              </div>
+            ` : `
+              <div>${select(STATUSES, editingDay.guillaume.am, "ed-g-day", "Journée entière…")}</div>
+            `}
           </div>
         </div>
 
         ${editingDay.mode === "normal" ? `
         <div class="grid grid-cols-2 gap-3 pt-2 border-t">
           <div class="space-y-1.5">
-            <div class="font-semibold text-xs text-slate-500">Trajet MATIN (M / G)</div>
-            ${select(ROUTES, editingDay.morning.marine, "ed-mm")}
-            ${select(ROUTES, editingDay.morning.guillaume, "ed-mg")}
+            <div class="font-semibold text-xs text-slate-500">Trajet MATIN</div>
+            <div><span class="text-[10px] text-pink-700 font-medium">Marine</span>${select(ROUTES, editingDay.morning.marine, "ed-mm")}</div>
+            <div><span class="text-[10px] text-sky-700 font-medium">Guillaume</span>${select(ROUTES, editingDay.morning.guillaume, "ed-mg")}</div>
           </div>
           <div class="space-y-1.5">
-            <div class="font-semibold text-xs text-slate-500">Trajet SOIR (M / G)</div>
-            ${select(ROUTES, editingDay.evening.marine, "ed-em")}
-            ${select(ROUTES, editingDay.evening.guillaume, "ed-eg")}
+            <div class="font-semibold text-xs text-slate-500">Trajet SOIR</div>
+            <div><span class="text-[10px] text-pink-700 font-medium">Marine</span>${select(ROUTES, editingDay.evening.marine, "ed-em")}</div>
+            <div><span class="text-[10px] text-sky-700 font-medium">Guillaume</span>${select(ROUTES, editingDay.evening.guillaume, "ed-eg")}</div>
           </div>
         </div>` : ""}
 
@@ -282,6 +358,49 @@
       `;
 
       b.querySelector("#ed-mode").onchange = (e) => { editingDay.mode = e.target.value; renderDrawerBody(); };
+
+      b.querySelector("#chk-split-m").onchange = (e) => {
+        splitMarine = e.target.checked;
+        if (!splitMarine) editingDay.marine.pm = editingDay.marine.am;
+        renderDrawerBody();
+      };
+      b.querySelector("#chk-split-g").onchange = (e) => {
+        splitGuillaume = e.target.checked;
+        if (!splitGuillaume) editingDay.guillaume.pm = editingDay.guillaume.am;
+        renderDrawerBody();
+      };
+
+      if (!splitMarine) {
+        b.querySelector(".ed-m-day").onchange = (e) => {
+          editingDay.marine.am = e.target.value;
+          editingDay.marine.pm = e.target.value;
+          editingDay = runRules(editingDay, "marine");
+          renderDrawerBody();
+        };
+      } else {
+        b.querySelector(".ed-m-am").onchange = (e) => { editingDay.marine.am = e.target.value; editingDay = runRules(editingDay, "marine"); renderDrawerBody(); };
+        b.querySelector(".ed-m-pm").onchange = (e) => { editingDay.marine.pm = e.target.value; editingDay = runRules(editingDay, "marine"); renderDrawerBody(); };
+      }
+
+      if (!splitGuillaume) {
+        b.querySelector(".ed-g-day").onchange = (e) => {
+          editingDay.guillaume.am = e.target.value;
+          editingDay.guillaume.pm = e.target.value;
+          editingDay = runRules(editingDay, "guillaume");
+          renderDrawerBody();
+        };
+      } else {
+        b.querySelector(".ed-g-am").onchange = (e) => { editingDay.guillaume.am = e.target.value; editingDay = runRules(editingDay, "guillaume"); renderDrawerBody(); };
+        b.querySelector(".ed-g-pm").onchange = (e) => { editingDay.guillaume.pm = e.target.value; editingDay = runRules(editingDay, "guillaume"); renderDrawerBody(); };
+      }
+
+      if (editingDay.mode === "normal") {
+        b.querySelector(".ed-mm").onchange = (e) => (editingDay.morning.marine = e.target.value);
+        b.querySelector(".ed-mg").onchange = (e) => (editingDay.morning.guillaume = e.target.value);
+        b.querySelector(".ed-em").onchange = (e) => (editingDay.evening.marine = e.target.value);
+        b.querySelector(".ed-eg").onchange = (e) => (editingDay.evening.guillaume = e.target.value);
+      }
+
       b.querySelector("#add-rem").onclick = () => {
         const val = b.querySelector("#new-rem").value.trim();
         if (!val) return;
@@ -300,17 +419,6 @@
     }
 
     document.getElementById("save-day").onclick = async () => {
-      const b = document.getElementById("drawer-body");
-      editingDay.marine.am = b.querySelector(".ed-m-am").value;
-      editingDay.marine.pm = b.querySelector(".ed-m-pm").value;
-      editingDay.guillaume.am = b.querySelector(".ed-g-am").value;
-      editingDay.guillaume.pm = b.querySelector(".ed-g-pm").value;
-      if (editingDay.mode === "normal") {
-        editingDay.morning.marine = b.querySelector(".ed-mm").value;
-        editingDay.morning.guillaume = b.querySelector(".ed-mg").value;
-        editingDay.evening.marine = b.querySelector(".ed-em").value;
-        editingDay.evening.guillaume = b.querySelector(".ed-eg").value;
-      }
       document.getElementById("drawer").classList.add("hidden");
       await saveDayToDB(editingDay.date, editingDay);
     };
@@ -323,7 +431,6 @@
       location.reload();
     };
 
-    // Connexion Email + Mot de passe
     document.getElementById("auth-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = document.getElementById("login-btn");
