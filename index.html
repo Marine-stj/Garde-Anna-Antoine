@@ -68,7 +68,7 @@
     import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
     // 👇 COLLE TON URL (sans "/" à la fin) ET TA CLÉ PUBLIQUE
-    const RAW_URL = "Thttps://zhvsrbaverwbgvxpauwd.supabase.co/rest/v1/";
+    const RAW_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co/rest/v1/";
     const SUPABASE_URL = RAW_URL.trim().replace(/\/+$/, "").replace(/\/(auth|rest)\/v1$/, "");
     const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
