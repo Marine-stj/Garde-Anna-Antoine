@@ -186,7 +186,11 @@
     }
 
     async function loadDays() {
-      const { data } = await supabase.from("days").select("date_key, payload");
+      const { data, error } = await supabase.from("days").select("date_key, payload");
+      if (error) {
+        alert("Erreur lecture Supabase : " + error.message);
+        return;
+      }
       if (data) data.forEach((row) => (daysMap[row.date_key] = row.payload));
       renderWeek();
     }
@@ -443,9 +447,19 @@
     }
 
     async function saveDayToDB(key, payload) {
+      const statusEl = document.getElementById("py-status");
       daysMap[key] = payload;
       renderWeek();
-      await supabase.from("days").upsert({ date_key: key, payload, updated_at: new Date().toISOString() }, { onConflict: "date_key" });
+      statusEl.textContent = "Sauvegarde…";
+      const { error } = await supabase
+        .from("days")
+        .upsert({ date_key: key, payload, updated_at: new Date().toISOString() }, { onConflict: "date_key" });
+      if (error) {
+        statusEl.textContent = "Erreur sauvegarde !";
+        alert("Impossible d'enregistrer dans Supabase : " + error.message);
+      } else {
+        statusEl.textContent = "Enregistré ✓";
+      }
     }
 
     document.getElementById("save-day").onclick = async () => {
