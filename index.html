@@ -225,7 +225,18 @@
         }
 
         let warnings = [];
-        if (pyodide) warnings = JSON.parse(pyodide.globals.get("validate_day")(JSON.stringify(day)));
+        let isComplete = false;
+        if (pyodide) {
+          const dayStr = JSON.stringify(day);
+          warnings = JSON.parse(pyodide.globals.get("validate_day")(dayStr));
+          isComplete = Boolean(pyodide.globals.get("is_day_complete")(dayStr));
+        }
+
+        const badgeHTML = warnings.length
+          ? `<span class="text-[11px] bg-rose-100 text-rose-700 px-2.5 py-0.5 rounded-full font-medium">⚠ ${warnings[0]}</span>`
+          : isComplete
+            ? `<span class="text-[11px] bg-emerald-100 text-emerald-700 px-2.5 py-0.5 rounded-full font-semibold">✓ Validé</span>`
+            : "";
 
         const card = document.createElement("div");
         card.className = "bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 active:scale-[0.99] transition";
@@ -254,7 +265,7 @@
         card.innerHTML = `
           <div class="flex justify-between items-center">
             <span class="font-bold capitalize text-sm">${label}</span>
-            ${warnings.length ? `<span class="text-[11px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">⚠ ${warnings[0]}</span>` : ""}
+            ${badgeHTML}
           </div>
           <div class="flex flex-wrap gap-1.5 text-xs">
             <span class="bg-pink-50 text-pink-800 px-2.5 py-0.5 rounded-lg"><b>Marine:</b> ${fmtWork(day.marine)}</span>
