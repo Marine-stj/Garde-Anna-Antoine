@@ -1,8 +1,3 @@
-
-Marine Stojanovic <marine.stojanovic@gmail.com>
-17:37 (il y a 1 minute)
-À moi
-
 import json
 from datetime import date
 
