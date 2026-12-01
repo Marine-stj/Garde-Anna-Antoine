@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Garde Anna & Antoine</title>
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/pyodide/v0.26.2/full/pyodide.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 pb-24 select-none">
+
+  <!-- Écran de connexion Magic Link -->
+  <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-6">
+    <div class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
+      <h1 class="text-xl font-bold">Garde Anna & Antoine</h1>
+      <p class="text-sm text-slate-500">Entre ton email (Marine ou Guillaume) pour recevoir un lien de connexion.</p>
+      <input id="email-input" type="email" placeholder="prenom@exemple.fr" class="w-full border rounded-xl px-3 py-2.5 text-sm" />
+      <button id="login-btn" class="w-full bg-slate-900 text-white rounded-xl py-2.5 font-medium text-sm">Envoyer le lien magique</button>
+      <p id="auth-msg" class="text-xs text-emerald-600 hidden"></p>
+    </div>
+  </div>
+
+  <!-- Application principale -->
+  <div id="app-screen" class="hidden max-w-md mx-auto">
+    <header class="sticky top-0 z-20 bg-white/90 backdrop-blur border-b px-4 py-3 flex items-center justify-between">
+      <button id="prev-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">←</button>
+      <div class="text-center">
+        <div id="week-label" class="font-bold text-sm">Semaine</div>
+        <div id="py-status" class="text-[11px] text-slate-400">Chargement Python…</div>
+      </div>
+      <button id="next-week" class="px-3 py-1.5 rounded-lg bg-slate-100 text-sm font-medium">→</button>
+    </header>
+
+    <!-- Bandeau À ne pas oublier (semaine en cours uniquement) -->
+    <div id="todo-banner" class="hidden mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-2xl p-3 space-y-2">
+      <div class="text-xs font-bold text-amber-800 uppercase tracking-wide">À ne pas oublier cette semaine</div>
+      <div id="todo-list" class="space-y-1.5"></div>
+    </div>
+
+    <!-- Liste des jours -->
+    <main id="days-list" class="p-4 space-y-3"></main>
+  </div>
+
+  <!-- Tiroir d'édition -->
+  <div id="drawer" class="hidden fixed inset-0 z-30 bg-black/40 flex items-end justify-center">
+    <div class="bg-white w-full max-w-md rounded-t-3xl p-5 max-h-[88vh] overflow-y-auto space-y-4">
+      <div class="flex justify-between items-center">
+        <h2 id="drawer-title" class="font-bold text-lg capitalize"></h2>
+        <button id="close-drawer" class="text-slate-400 text-xl px-2">✕</button>
+      </div>
+      <div id="drawer-body" class="space-y-4 text-sm"></div>
+      <button id="save-day" class="w-full bg-slate-900 text-white rounded-xl py-3 font-semibold">Enregistrer</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+    // 👇 COLLE TES 2 CLÉS SUPABASE ICI
+    const SUPABASE_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co/rest/v1/";
+    const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
+    const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
+
+    let pyodide = null;
+    let daysMap = {};
+    let currentMonday = getMonday(new Date());
+    let editingDay = null;
+
+    const STATUSES = ["Bureau", "TT", "Maison", "Cours", "Dépl.", "Congés"];
+    const ROUTES = ["", "Anna", "Antoine", "Anna ➔ Antoine", "Antoine ➔ Anna"];
+    const MODES = [
+      { id: "normal", label: "Normal (École/Nacira)" },
+      { id: "maison_marine", label: "🏠 Avec Marine" },
+      { id: "cath", label: "Garde Cath" },
+      { id: "nath", label: "Garde Nath" },
+      { id: "conges", label: "Congés / Férié" }
+    ];
+
+    function getMonday(d) {
+      const x = new Date(d);
+      const day = x.getDay();
+      const diff = x.getDate() - day + (day === 0 ? -6 : 1);
+      x.setDate(diff);
+      x.setHours(0, 0, 0, 0);
+      return x;
+    }
+
+    function fmtISO(d) {
+      return d.toISOString().slice(0, 10);
+    }
+
+    async function initPython() {
+      pyodide = await loadPyodide();
+      const code = await (await fetch("./logic.py")).text();
+      pyodide.runPython(code);
+      document.getElementById("py-status").textContent = "Python prêt ✓";
+      renderWeek();
+    }
+
+    function getDayData(dateStr) {
+      if (daysMap[dateStr]) return daysMap[dateStr];
+      if (pyodide) {
+        const res = pyodide.globals.get("get_default_day")(dateStr);
+        return JSON.parse(JSON.stringify(res.toJs({ dict_converter: Object.fromEntries })));
+      }
+      return { date: dateStr, marine: { am: "Bureau", pm: "Bureau", note: "" }, guillaume: { am: "TT", pm: "TT", note: "" }, mode: "normal", morning: { marine: "", guillaume: "" }, evening: { marine: "", guillaume: "" }, reminders: [] };
+    }
+
+    async function loadDays() {
+      const { data } = await supabase.from("days").select("date_key, payload");
+      if (data) data.forEach((row) => (daysMap[row.date_key] = row.payload));
+      renderWeek();
+    }
+
+    function fmtWork(p) {
+      return p.am === p.pm ? p.am : `Mat ${p.am} ➔ Apr ${p.pm}`;
+    }
+
+    function renderWeek() {
+      const list = document.getElementById("days-list");
+      const todoBanner = document.getElementById("todo-banner");
+      const todoList = document.getElementById("todo-list");
+      list.innerHTML = "";
+      todoList.innerHTML = "";
+
+      const end = new Date(currentMonday);
+      end.setDate(end.getDate() + 4);
+      document.getElementById("week-label").textContent =
+        `${currentMonday.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} – ${end.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}`;
+
+      let pendingTodos = [];
+
+      for (let i = 0; i < 5; i++) {
+        const d = new Date(currentMonday);
+        d.setDate(d.getDate() + i);
+        const key = fmtISO(d);
+        const day = getDayData(key);
+        const label = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "short" });
+
+        (day.reminders || []).forEach((r, idx) => {
+          if (!r.done) pendingTodos.push({ key, label, idx, text: r.text });
+        });
+
+        let warnings = [];
+        if (pyodide) warnings = JSON.parse(pyodide.globals.get("validate_day")(JSON.stringify(day)));
+
+        const card = document.createElement("div");
+        card.className = "bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 active:scale-[0.99] transition";
+        card.onclick = () => openDrawer(key);
+
+        const doneChips = (day.reminders || [])
+          .filter((r) => r.done)
+          .map((r) => `<span class="inline-flex items-center gap-1 text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">✓ ${r.text}</span>`)
+          .join(" ");
+
+        let trajetsHTML = "";
+        if (day.mode === "normal") {
+          trajetsHTML = `
+            <div class="grid grid-cols-2 gap-2 text-xs pt-1 border-t">
+              <div><span class="text-slate-400">Matin :</span><br><b>M:</b> ${day.morning.marine || "—"}<br><b>G:</b> ${day.morning.guillaume || "—"}</div>
+              <div><span class="text-slate-400">Soir :</span><br><b>M:</b> ${day.evening.marine || "—"}<br><b>G:</b> ${day.evening.guillaume || "—"}</div>
+            </div>`;
+        } else {
+          const mLabel = MODES.find((m) => m.id === day.mode)?.label || day.mode;
+          trajetsHTML = `<div class="text-xs font-medium bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-xl">${mLabel}</div>`;
+        }
+
+        card.innerHTML = `
+          <div class="flex justify-between items-center">
+            <span class="font-bold capitalize text-sm">${label}</span>
+            ${warnings.length ? `<span class="text-[11px] bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full">⚠ ${warnings[0]}</span>` : ""}
+          </div>
+          <div class="flex flex-wrap gap-1.5 text-xs">
+            <span class="bg-pink-50 text-pink-800 px-2 py-0.5 rounded-lg"><b>Marine:</b> ${fmtWork(day.marine)}</span>
+            <span class="bg-sky-50 text-sky-800 px-2 py-0.5 rounded-lg"><b>Guillaume:</b> ${fmtWork(day.guillaume)}</span>
+          </div>
+          ${trajetsHTML}
+          ${doneChips ? `<div class="flex flex-wrap gap-1 pt-1">${doneChips}</div>` : ""}
+        `;
+        list.appendChild(card);
+      }
+
+      if (pendingTodos.length) {
+        todoBanner.classList.remove("hidden");
+        pendingTodos.forEach((t) => {
+          const row = document.createElement("button");
+          row.className = "w-full text-left flex items-center gap-2 bg-white px-3 py-2 rounded-xl border border-amber-200 text-xs";
+          row.innerHTML = `<span class="w-4 h-4 rounded border border-amber-400 inline-block shrink-0"></span><span><b>${t.label.split(" ")[0]}:</b> ${t.text}</span>`;
+          row.onclick = async () => {
+            const d = getDayData(t.key);
+            d.reminders[t.idx].done = true;
+            await saveDayToDB(t.key, d);
+          };
+          todoList.appendChild(row);
+        });
+      } else {
+        todoBanner.classList.add("hidden");
+      }
+    }
+
+    function openDrawer(key) {
+      editingDay = JSON.parse(JSON.stringify(getDayData(key)));
+      document.getElementById("drawer-title").textContent = new Date(key).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
+      renderDrawerBody();
+      document.getElementById("drawer").classList.remove("hidden");
+    }
+
+    function renderDrawerBody() {
+      const b = document.getElementById("drawer-body");
+      const select = (opts, val, cls) =>
+        `<select class="${cls} border rounded-lg px-2 py-1.5 text-xs bg-white w-full">${opts.map((o) => `<option value="${o}" ${o === val ? "selected" : ""}>${o || "—"}</option>`).join("")}</select>`;
+
+      b.innerHTML = `
+        <div class="space-y-2">
+          <div class="font-semibold text-xs text-slate-500">MODE DE LA JOURNÉE</div>
+          <select id="ed-mode" class="border rounded-xl px-3 py-2 w-full text-sm bg-white">
+            ${MODES.map((m) => `<option value="${m.id}" ${m.id === editingDay.mode ? "selected" : ""}>${m.label}</option>`).join("")}
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div class="space-y-1.5">
+            <div class="font-semibold text-xs text-pink-700">Marine (Matin / Aprem)</div>
+            ${select(STATUSES, editingDay.marine.am, "ed-m-am")}
+            ${select(STATUSES, editingDay.marine.pm, "ed-m-pm")}
+          </div>
+          <div class="space-y-1.5">
+            <div class="font-semibold text-xs text-sky-700">Guillaume (Matin / Aprem)</div>
+            ${select(STATUSES, editingDay.guillaume.am, "ed-g-am")}
+            ${select(STATUSES, editingDay.guillaume.pm, "ed-g-pm")}
+          </div>
+        </div>
+
+        ${editingDay.mode === "normal" ? `
+        <div class="grid grid-cols-2 gap-3 pt-2 border-t">
+          <div class="space-y-1.5">
+            <div class="font-semibold text-xs text-slate-500">Trajet MATIN (M / G)</div>
+            ${select(ROUTES, editingDay.morning.marine, "ed-mm")}
+            ${select(ROUTES, editingDay.morning.guillaume, "ed-mg")}
+          </div>
+          <div class="space-y-1.5">
+            <div class="font-semibold text-xs text-slate-500">Trajet SOIR (M / G)</div>
+            ${select(ROUTES, editingDay.evening.marine, "ed-em")}
+            ${select(ROUTES, editingDay.evening.guillaume, "ed-eg")}
+          </div>
+        </div>` : ""}
+
+        <div class="space-y-2 pt-2 border-t">
+          <div class="font-semibold text-xs text-slate-500">RAPPELS DU JOUR</div>
+          <div class="flex gap-2">
+            <input id="new-rem" placeholder="Ex: Sortie anticipée Anna" class="border rounded-xl px-3 py-1.5 text-xs flex-1" />
+            <button id="add-rem" class="bg-slate-200 px-3 rounded-xl text-xs font-bold">+</button>
+          </div>
+          <div id="rem-items" class="space-y-1">
+            ${(editingDay.reminders || []).map((r, i) => `
+              <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg text-xs">
+                <label class="flex items-center gap-2"><input type="checkbox" data-i="${i}" class="rem-chk" ${r.done ? "checked" : ""}/> ${r.text}</label>
+                <button data-i="${i}" class="rem-del text-rose-500 font-bold">✕</button>
+              </div>`).join("")}
+          </div>
+        </div>
+      `;
+
+      b.querySelector("#ed-mode").onchange = (e) => { editingDay.mode = e.target.value; renderDrawerBody(); };
+      b.querySelector("#add-rem").onclick = () => {
+        const val = b.querySelector("#new-rem").value.trim();
+        if (!val) return;
+        editingDay.reminders = editingDay.reminders || [];
+        editingDay.reminders.push({ text: val, done: false });
+        renderDrawerBody();
+      };
+      b.querySelectorAll(".rem-chk").forEach((c) => (c.onchange = (e) => { editingDay.reminders[e.target.dataset.i].done = e.target.checked; }));
+      b.querySelectorAll(".rem-del").forEach((btn) => (btn.onclick = (e) => { editingDay.reminders.splice(e.target.dataset.i, 1); renderDrawerBody(); }));
+    }
+
+    async function saveDayToDB(key, payload) {
+      daysMap[key] = payload;
+      renderWeek();
+      await supabase.from("days").upsert({ date_key: key, payload, updated_at: new Date().toISOString() }, { onConflict: "date_key" });
+    }
+
+    document.getElementById("save-day").onclick = async () => {
+      const b = document.getElementById("drawer-body");
+      editingDay.marine.am = b.querySelector(".ed-m-am").value;
+      editingDay.marine.pm = b.querySelector(".ed-m-pm").value;
+      editingDay.guillaume.am = b.querySelector(".ed-g-am").value;
+      editingDay.guillaume.pm = b.querySelector(".ed-g-pm").value;
+      if (editingDay.mode === "normal") {
+        editingDay.morning.marine = b.querySelector(".ed-mm").value;
+        editingDay.morning.guillaume = b.querySelector(".ed-mg").value;
+        editingDay.evening.marine = b.querySelector(".ed-em").value;
+        editingDay.evening.guillaume = b.querySelector(".ed-eg").value;
+      }
+      document.getElementById("drawer").classList.add("hidden");
+      await saveDayToDB(editingDay.date, editingDay);
+    };
+
+    document.getElementById("close-drawer").onclick = () => document.getElementById("drawer").classList.add("hidden");
+    document.getElementById("prev-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() - 7); renderWeek(); };
+    document.getElementById("next-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() + 7); renderWeek(); };
+
+    // Auth Magic Link
+    document.getElementById("login-btn").onclick = async () => {
+      const email = document.getElementById("email-input").value.trim();
+      const { error } = await supabase.auth.signInWithOtp({ email, options: { emailRedirectTo: window.location.href } });
+      const msg = document.getElementById("auth-msg");
+      msg.classList.remove("hidden");
+      msg.textContent = error ? "Erreur : " + error.message : "Lien envoyé ! Ouvre ton email sur cet iPhone.";
+    };
+
+    async function boot() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) {
+        document.getElementById("auth-screen").classList.remove("hidden");
+        return;
+      }
+      document.getElementById("app-screen").classList.remove("hidden");
+      await loadDays();
+      initPython();
+
+      // Synchro temps réel entre vos deux iPhones
+      supabase.channel("days-sync")
+        .on("postgres_changes", { event: "*", schema: "public", table: "days" }, (payload) => {
+          if (payload.new?.date_key) {
+            daysMap[payload.new.date_key] = payload.new.payload;
+            renderWeek();
+          }
+        })
+        .subscribe();
+    }
+    boot();
+  </script>
+</body>
+</html>
