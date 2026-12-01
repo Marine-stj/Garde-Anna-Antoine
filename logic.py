@@ -1,20 +1,15 @@
+
+Marine Stojanovic <marine.stojanovic@gmail.com>
+17:37 (il y a 1 minute)
+À moi
+
 import json
-from datetime import date, timedelta
+from datetime import date
 
 def get_default_day(date_str: str) -> dict:
     d = date.fromisoformat(date_str)
-    wd = d.weekday()  # 0=lun ... 2=mer ... 5=sam, 6=dim
-    if wd >= 5:
-        return {
-            "date": date_str,
-            "marine": {"am": "Repos", "pm": "Repos", "note": ""},
-            "guillaume": {"am": "Repos", "pm": "Repos", "note": ""},
-            "mode": "weekend",
-            "morning": {"marine": "", "guillaume": ""},
-            "evening": {"marine": "", "guillaume": ""},
-            "reminders": []
-        }
-    if wd == 2:  # Mercredi par défaut
+    wd = d.weekday()  # 0=lun, 1=mar, 2=mer, 3=jeu, 4=ven, 5=sam, 6=dim
+    if wd == 2:  # Mercredi pré-rempli par défaut
         return {
             "date": date_str,
             "marine": {"am": "Maison", "pm": "Maison", "note": ""},
@@ -24,20 +19,63 @@ def get_default_day(date_str: str) -> dict:
             "evening": {"marine": "", "guillaume": ""},
             "reminders": []
         }
+    # Tous les autres jours restent vierges par défaut
     return {
         "date": date_str,
-        "marine": {"am": "Bureau", "pm": "Bureau", "note": ""},
-        "guillaume": {"am": "TT", "pm": "TT", "note": ""},
+        "marine": {"am": "", "pm": "", "note": ""},
+        "guillaume": {"am": "", "pm": "", "note": ""},
         "mode": "normal",
-        "morning": {"marine": "Anna", "guillaume": "Antoine"},
-        "evening": {"marine": "Anna", "guillaume": "Antoine"},
+        "morning": {"marine": "", "guillaume": ""},
+        "evening": {"marine": "", "guillaume": ""},
         "reminders": []
     }
+
+def apply_status_rules(day_json: str, changed_person: str) -> str:
+    day = json.loads(day_json)
+    if day.get("mode") != "normal":
+        return json.dumps(day)
+
+    m_am = day["marine"]["am"]
+    m_pm = day["marine"]["pm"]
+    g_am = day["guillaume"]["am"]
+    g_pm = day["guillaume"]["pm"]
+
+    if changed_person == "marine":
+        if m_am == "Bureau":
+            day["morning"]["marine"] = "Anna"
+        elif m_am == "TT":
+            day["morning"]["marine"] = "Antoine"
+            day["morning"]["guillaume"] = "Anna"
+
+        if m_pm == "Bureau":
+            day["evening"]["marine"] = "Anna"
+        elif m_pm == "TT":
+            day["evening"]["marine"] = "Antoine"
+            day["evening"]["guillaume"] = "Anna"
+
+    elif changed_person == "guillaume":
+        if g_am == "TT":
+            day["morning"]["guillaume"] = "Antoine"
+        if g_pm == "TT":
+            day["evening"]["guillaume"] = "Antoine"
+
+    return json.dumps(day)
 
 def validate_day(day_json: str) -> str:
     day = json.loads(day_json)
     if day.get("mode") != "normal":
         return json.dumps([])
+
+    # Ne pas afficher d'alerte tant que la journée est encore vierge
+    is_blank = (
+        not day["marine"]["am"] and not day["marine"]["pm"]
+        and not day["guillaume"]["am"] and not day["guillaume"]["pm"]
+        and not day["morning"]["marine"] and not day["morning"]["guillaume"]
+        and not day["evening"]["marine"] and not day["evening"]["guillaume"]
+    )
+    if is_blank:
+        return json.dumps([])
+
     warnings = []
     for slot, label in [("morning", "Matin"), ("evening", "Soir")]:
         m = day.get(slot, {}).get("marine", "")
