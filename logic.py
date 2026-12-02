@@ -26,7 +26,37 @@ def get_default_day(date_str: str) -> dict:
         "reminders": []
     }
 
-def apply_status_rules(day_json: str, changed_person: str) -> str:
+def _compute_slot(wd: int, is_evening: bool, m_st: str, g_st: str) -> tuple[str, str]:
+    # Cas 1 : Marine Bureau + Guillaume Bureau
+    if m_st == "Bureau" and g_st == "Bureau":
+        if not is_evening:
+            return ("Anna", "Antoine")
+        if wd in (0, 1, 3, 4):  # Lun, Mar, Jeu, Ven
+            return ("Anna ➔ Antoine", "")
+        return ("Anna", "")
+
+    # Cas 2 : Marine Bureau + Guillaume TT
+    if m_st == "Bureau" and g_st == "TT":
+        if is_evening and wd == 4:  # Vendredi soir
+            return ("", "Anna ➔ Antoine")
+        return ("Anna", "Antoine")
+
+    # Cas 3 : Marine TT (Marine -> Antoine, Guillaume -> Anna)
+    if m_st == "TT":
+        return ("Antoine", "Anna")
+
+    # Cas 4 : Marine Bureau seule (Guillaume autre statut ou vide)
+    if m_st == "Bureau":
+        return ("Anna", "")
+
+    # Cas 5 : Guillaume TT seul (Marine autre statut ou vide)
+    if g_st == "TT":
+        return ("", "Antoine")
+
+    # Tous les autres cas : remise à zéro propre
+    return ("", "")
+
+def apply_status_rules(day_json: str, changed_person: str = "") -> str:
     day = json.loads(day_json)
     if day.get("mode") != "normal":
         return json.dumps(day)
@@ -37,47 +67,22 @@ def apply_status_rules(day_json: str, changed_person: str) -> str:
     g_am = day["guillaume"]["am"]
     g_pm = day["guillaume"]["pm"]
 
-    # --- Règles MATIN ---
-    if wd in (0, 1, 3, 4) and m_am == "Bureau" and g_am == "Bureau":
-        day["morning"]["marine"] = "Anna"
-        day["morning"]["guillaume"] = "Antoine"
-    elif wd == 4 and m_am == "Bureau" and g_am == "TT":
-        day["morning"]["marine"] = "Anna"
-        day["morning"]["guillaume"] = "Antoine"
-    else:
-        if changed_person == "marine":
-            if m_am == "Bureau":
-                day["morning"]["marine"] = "Anna"
-            elif m_am == "TT":
-                day["morning"]["marine"] = "Antoine"
-                day["morning"]["guillaume"] = "Anna"
-        elif changed_person == "guillaume":
-            if g_am == "TT":
-                day["morning"]["guillaume"] = "Antoine"
+    m_morn, g_morn = _compute_slot(wd, False, m_am, g_am)
+    m_eve, g_eve = _compute_slot(wd, True, m_pm, g_pm)
 
-    # --- Règles SOIR ---
-    if wd == 4 and m_pm == "Bureau" and g_pm == "TT":
-        day["evening"]["guillaume"] = "Anna ➔ Antoine"
-        day["evening"]["marine"] = ""
-    elif wd == 4 and m_pm == "Bureau" and g_pm == "Bureau":
-        day["evening"]["marine"] = "Anna ➔ Antoine"
-        day["evening"]["guillaume"] = ""
-    elif wd in (0, 1, 3) and m_pm == "Bureau" and g_pm == "Bureau":
-        day["evening"]["marine"] = "Anna ➔ Antoine"
-        day["evening"]["guillaume"] = ""
-        reminders = day.setdefault("reminders", [])
+    day["morning"]["marine"] = m_morn
+    day["morning"]["guillaume"] = g_morn
+    day["evening"]["marine"] = m_eve
+    day["evening"]["guillaume"] = g_eve
+
+    # Gestion automatique de la note Nacira (uniquement Lun/Mar/Jeu soir Bureau + Bureau)
+    reminders = day.setdefault("reminders", [])
+    needs_nacira = wd in (0, 1, 3) and m_pm == "Bureau" and g_pm == "Bureau"
+    if needs_nacira:
         if not any(r.get("text") == NACIRA_NOTE for r in reminders):
             reminders.append({"text": NACIRA_NOTE, "done": False})
     else:
-        if changed_person == "marine":
-            if m_pm == "Bureau":
-                day["evening"]["marine"] = "Anna"
-            elif m_pm == "TT":
-                day["evening"]["marine"] = "Antoine"
-                day["evening"]["guillaume"] = "Anna"
-        elif changed_person == "guillaume":
-            if g_pm == "TT":
-                day["evening"]["guillaume"] = "Antoine"
+        day["reminders"] = [r for r in reminders if r.get("text") != NACIRA_NOTE]
 
     return json.dumps(day)
 
