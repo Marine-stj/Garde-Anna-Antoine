@@ -166,6 +166,22 @@
       return fallbackDefaultDay(dateStr);
     }
 
+    function computeSlotJS(wd, isEvening, mSt, gSt) {
+      if (mSt === "Bureau" && gSt === "Bureau") {
+        if (!isEvening) return ["Anna", "Antoine"];
+        if ([1, 2, 4, 5].includes(wd)) return ["Anna ➔ Antoine", ""];
+        return ["Anna", ""];
+      }
+      if (mSt === "Bureau" && gSt === "TT") {
+        if (isEvening && wd === 5) return ["", "Anna ➔ Antoine"];
+        return ["Anna", "Antoine"];
+      }
+      if (mSt === "TT") return ["Antoine", "Anna"];
+      if (mSt === "Bureau") return ["Anna", ""];
+      if (gSt === "TT") return ["", "Antoine"];
+      return ["", ""];
+    }
+
     function runRules(dayObj, changedPerson) {
       if (pyodide) {
         const out = pyodide.globals.get("apply_status_rules")(JSON.stringify(dayObj), changedPerson);
@@ -176,37 +192,21 @@
       const mAm = dayObj.marine.am, mPm = dayObj.marine.pm;
       const gAm = dayObj.guillaume.am, gPm = dayObj.guillaume.pm;
 
-      if ([1, 2, 4, 5].includes(wd) && mAm === "Bureau" && gAm === "Bureau") {
-        dayObj.morning.marine = "Anna";
-        dayObj.morning.guillaume = "Antoine";
-      } else if (wd === 5 && mAm === "Bureau" && gAm === "TT") {
-        dayObj.morning.marine = "Anna";
-        dayObj.morning.guillaume = "Antoine";
-      } else if (changedPerson === "marine") {
-        if (mAm === "Bureau") dayObj.morning.marine = "Anna";
-        else if (mAm === "TT") { dayObj.morning.marine = "Antoine"; dayObj.morning.guillaume = "Anna"; }
-      } else if (changedPerson === "guillaume" && gAm === "TT") {
-        dayObj.morning.guillaume = "Antoine";
-      }
+      const [mMorn, gMorn] = computeSlotJS(wd, false, mAm, gAm);
+      const [mEve, gEve] = computeSlotJS(wd, true, mPm, gPm);
+      dayObj.morning.marine = mMorn;
+      dayObj.morning.guillaume = gMorn;
+      dayObj.evening.marine = mEve;
+      dayObj.evening.guillaume = gEve;
 
-      if (wd === 5 && mPm === "Bureau" && gPm === "TT") {
-        dayObj.evening.guillaume = "Anna ➔ Antoine";
-        dayObj.evening.marine = "";
-      } else if (wd === 5 && mPm === "Bureau" && gPm === "Bureau") {
-        dayObj.evening.marine = "Anna ➔ Antoine";
-        dayObj.evening.guillaume = "";
-      } else if ([1, 2, 4].includes(wd) && mPm === "Bureau" && gPm === "Bureau") {
-        dayObj.evening.marine = "Anna ➔ Antoine";
-        dayObj.evening.guillaume = "";
-        dayObj.reminders = dayObj.reminders || [];
+      dayObj.reminders = dayObj.reminders || [];
+      const needsNacira = [1, 2, 4].includes(wd) && mPm === "Bureau" && gPm === "Bureau";
+      if (needsNacira) {
         if (!dayObj.reminders.some((r) => r.text === NACIRA_NOTE)) {
           dayObj.reminders.push({ text: NACIRA_NOTE, done: false });
         }
-      } else if (changedPerson === "marine") {
-        if (mPm === "Bureau") dayObj.evening.marine = "Anna";
-        else if (mPm === "TT") { dayObj.evening.marine = "Antoine"; dayObj.evening.guillaume = "Anna"; }
-      } else if (changedPerson === "guillaume" && gPm === "TT") {
-        dayObj.evening.guillaume = "Antoine";
+      } else {
+        dayObj.reminders = dayObj.reminders.filter((r) => r.text !== NACIRA_NOTE);
       }
       return dayObj;
     }
