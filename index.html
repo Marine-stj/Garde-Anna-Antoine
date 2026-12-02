@@ -16,7 +16,7 @@
   <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-6">
     <form id="auth-form" autocomplete="on" class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
       <div>
-        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v4</span></h1>
+        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v5</span></h1>
         <p class="text-sm text-slate-500 mt-1">Connecte-toi pour accéder au planning synchronisé.</p>
       </div>
       <div class="space-y-3">
@@ -71,12 +71,11 @@
     const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-    // Purge les anciens Service Workers bloquants puis enregistre sw.js
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.getRegistrations().then((regs) => {
         regs.forEach((r) => r.update());
       });
-      navigator.serviceWorker.register("./sw.js?v=4");
+      navigator.serviceWorker.register("./sw.js?v=5");
     }
 
     let pyodide = null;
@@ -86,6 +85,7 @@
     let splitMarine = false;
     let splitGuillaume = false;
 
+    const NACIRA_NOTE = "Demander une heure en + à Nacira OU demander une sortie anticipée pour Anna";
     const STATUSES = ["", "Bureau", "TT", "Maison", "Cours", "Dépl.", "Congés"];
     const ROUTES = ["", "Anna", "Antoine", "Anna ➔ Antoine", "Antoine ➔ Anna"];
     const MODES = [
@@ -120,7 +120,7 @@
           indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/"
         });
         statusEl.textContent = "2/3 Lecture logic.py…";
-        const resp = await fetch("./logic.py?v=4", { cache: "no-store" });
+        const resp = await fetch("./logic.py?v=5", { cache: "no-store" });
         if (!resp.ok) throw new Error("logic.py HTTP " + resp.status);
         const code = await resp.text();
         statusEl.textContent = "3/3 Initialisation…";
@@ -171,16 +171,42 @@
         const out = pyodide.globals.get("apply_status_rules")(JSON.stringify(dayObj), changedPerson);
         return JSON.parse(out);
       }
-      // Secours JS identique si Python finit de charger
       if (dayObj.mode !== "normal") return dayObj;
-      if (changedPerson === "marine") {
-        if (dayObj.marine.am === "Bureau") dayObj.morning.marine = "Anna";
-        else if (dayObj.marine.am === "TT") { dayObj.morning.marine = "Antoine"; dayObj.morning.guillaume = "Anna"; }
-        if (dayObj.marine.pm === "Bureau") dayObj.evening.marine = "Anna";
-        else if (dayObj.marine.pm === "TT") { dayObj.evening.marine = "Antoine"; dayObj.evening.guillaume = "Anna"; }
-      } else if (changedPerson === "guillaume") {
-        if (dayObj.guillaume.am === "TT") dayObj.morning.guillaume = "Antoine";
-        if (dayObj.guillaume.pm === "TT") dayObj.evening.guillaume = "Antoine";
+      const wd = new Date(dayObj.date + "T12:00:00").getDay(); // 1=lun, 2=mar, 3=mer, 4=jeu, 5=ven
+      const mAm = dayObj.marine.am, mPm = dayObj.marine.pm;
+      const gAm = dayObj.guillaume.am, gPm = dayObj.guillaume.pm;
+
+      if ([1, 2, 4, 5].includes(wd) && mAm === "Bureau" && gAm === "Bureau") {
+        dayObj.morning.marine = "Anna";
+        dayObj.morning.guillaume = "Antoine";
+      } else if (wd === 5 && mAm === "Bureau" && gAm === "TT") {
+        dayObj.morning.marine = "Anna";
+        dayObj.morning.guillaume = "Antoine";
+      } else if (changedPerson === "marine") {
+        if (mAm === "Bureau") dayObj.morning.marine = "Anna";
+        else if (mAm === "TT") { dayObj.morning.marine = "Antoine"; dayObj.morning.guillaume = "Anna"; }
+      } else if (changedPerson === "guillaume" && gAm === "TT") {
+        dayObj.morning.guillaume = "Antoine";
+      }
+
+      if (wd === 5 && mPm === "Bureau" && gPm === "TT") {
+        dayObj.evening.guillaume = "Anna ➔ Antoine";
+        dayObj.evening.marine = "";
+      } else if (wd === 5 && mPm === "Bureau" && gPm === "Bureau") {
+        dayObj.evening.marine = "Anna ➔ Antoine";
+        dayObj.evening.guillaume = "";
+      } else if ([1, 2, 4].includes(wd) && mPm === "Bureau" && gPm === "Bureau") {
+        dayObj.evening.marine = "Anna ➔ Antoine";
+        dayObj.evening.guillaume = "";
+        dayObj.reminders = dayObj.reminders || [];
+        if (!dayObj.reminders.some((r) => r.text === NACIRA_NOTE)) {
+          dayObj.reminders.push({ text: NACIRA_NOTE, done: false });
+        }
+      } else if (changedPerson === "marine") {
+        if (mPm === "Bureau") dayObj.evening.marine = "Anna";
+        else if (mPm === "TT") { dayObj.evening.marine = "Antoine"; dayObj.evening.guillaume = "Anna"; }
+      } else if (changedPerson === "guillaume" && gPm === "TT") {
+        dayObj.evening.guillaume = "Antoine";
       }
       return dayObj;
     }
@@ -212,6 +238,7 @@
       document.getElementById("week-label").textContent =
         `${currentMonday.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })} – ${end.toLocaleDateString("fr-FR", { day: "numeric", month: "short" })}`;
 
+      const todayKey = fmtISO(new Date());
       const isThisWeek = fmtISO(currentMonday) === fmtISO(getMonday(new Date()));
       let pendingTodos = [];
 
@@ -219,6 +246,7 @@
         const d = new Date(currentMonday);
         d.setDate(d.getDate() + i);
         const key = fmtISO(d);
+        const isToday = key === todayKey;
         const day = getDayData(key);
         const label = d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "short" });
 
@@ -243,12 +271,17 @@
             : "";
 
         const card = document.createElement("div");
-        card.className = "bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 active:scale-[0.99] transition";
+        card.className = isToday
+          ? "bg-white rounded-2xl p-4 shadow-md border-2 border-slate-900 ring-4 ring-slate-900/5 space-y-2.5 active:scale-[0.99] transition"
+          : "bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 active:scale-[0.99] transition";
         card.onclick = () => openDrawer(key);
 
-        const doneChips = (day.reminders || [])
-          .filter((r) => r.done)
-          .map((r) => `<span class="inline-flex items-center gap-1 text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">✓ ${r.text}</span>`)
+        const reminderChips = (day.reminders || [])
+          .map((r) =>
+            r.done
+              ? `<span class="inline-flex items-center gap-1 text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">✓ ${r.text}</span>`
+              : `<span class="inline-flex items-center gap-1 text-xs bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full font-medium">• ${r.text}</span>`
+          )
           .join(" ");
 
         let trajetsHTML = "";
@@ -267,8 +300,11 @@
         }
 
         card.innerHTML = `
-          <div class="flex justify-between items-center">
-            <span class="font-bold capitalize text-sm">${label}</span>
+          <div class="flex justify-between items-center gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-bold capitalize text-sm">${label}</span>
+              ${isToday ? `<span class="text-[10px] font-bold uppercase tracking-wider bg-slate-900 text-white px-2 py-0.5 rounded-md">Aujourd'hui</span>` : ""}
+            </div>
             ${badgeHTML}
           </div>
           <div class="flex flex-wrap gap-1.5 text-xs">
@@ -276,7 +312,7 @@
             <span class="bg-sky-50 text-sky-800 px-2.5 py-0.5 rounded-lg"><b>Guillaume:</b> ${fmtWork(day.guillaume)}</span>
           </div>
           ${trajetsHTML}
-          ${doneChips ? `<div class="flex flex-wrap gap-1 pt-1">${doneChips}</div>` : ""}
+          ${reminderChips ? `<div class="flex flex-wrap gap-1 pt-1">${reminderChips}</div>` : ""}
         `;
         list.appendChild(card);
       }
