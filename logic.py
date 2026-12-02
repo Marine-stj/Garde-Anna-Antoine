@@ -1,12 +1,13 @@
 import json
 from datetime import date
 
-NACIRA_NOTE = "Demander une heure en + à Nacira OU demander une sortie anticipée pour Anna"
+OPT_NACIRA = "Heure supp Nacira (17h40)"
+OPT_EARLY_ANNA = "Sortie anticipée Anna (16h40)"
 
 def get_default_day(date_str: str) -> dict:
     d = date.fromisoformat(date_str)
     wd = d.weekday()  # 0=lun, 1=mar, 2=mer, 3=jeu, 4=ven, 5=sam, 6=dim
-    if wd == 2:  # Mercredi pré-rempli par défaut
+    if wd == 2:
         return {
             "date": date_str,
             "marine": {"am": "Maison", "pm": "Maison", "note": ""},
@@ -14,6 +15,7 @@ def get_default_day(date_str: str) -> dict:
             "mode": "maison_marine",
             "morning": {"marine": "", "guillaume": ""},
             "evening": {"marine": "", "guillaume": ""},
+            "note": "",
             "reminders": []
         }
     return {
@@ -23,37 +25,32 @@ def get_default_day(date_str: str) -> dict:
         "mode": "normal",
         "morning": {"marine": "", "guillaume": ""},
         "evening": {"marine": "", "guillaume": ""},
+        "note": "",
         "reminders": []
     }
 
 def _compute_slot(wd: int, is_evening: bool, m_st: str, g_st: str) -> tuple[str, str]:
-    # Cas 1 : Marine Bureau + Guillaume Bureau
     if m_st == "Bureau" and g_st == "Bureau":
         if not is_evening:
             return ("Anna", "Antoine")
-        if wd in (0, 1, 3, 4):  # Lun, Mar, Jeu, Ven
+        if wd in (0, 1, 3, 4):
             return ("Anna ➔ Antoine", "")
         return ("Anna", "")
 
-    # Cas 2 : Marine Bureau + Guillaume TT
     if m_st == "Bureau" and g_st == "TT":
-        if is_evening and wd == 4:  # Vendredi soir
+        if is_evening and wd == 4:
             return ("", "Anna ➔ Antoine")
         return ("Anna", "Antoine")
 
-    # Cas 3 : Marine TT (Marine -> Antoine, Guillaume -> Anna)
     if m_st == "TT":
         return ("Antoine", "Anna")
 
-    # Cas 4 : Marine Bureau seule (Guillaume autre statut ou vide)
     if m_st == "Bureau":
         return ("Anna", "")
 
-    # Cas 5 : Guillaume TT seul (Marine autre statut ou vide)
     if g_st == "TT":
         return ("", "Antoine")
 
-    # Tous les autres cas : remise à zéro propre
     return ("", "")
 
 def apply_status_rules(day_json: str, changed_person: str = "") -> str:
@@ -61,7 +58,7 @@ def apply_status_rules(day_json: str, changed_person: str = "") -> str:
     if day.get("mode") != "normal":
         return json.dumps(day)
 
-    wd = date.fromisoformat(day["date"]).weekday()  # 0=lun, 1=mar, 2=mer, 3=jeu, 4=ven
+    wd = date.fromisoformat(day["date"]).weekday()
     m_am = day["marine"]["am"]
     m_pm = day["marine"]["pm"]
     g_am = day["guillaume"]["am"]
@@ -75,14 +72,16 @@ def apply_status_rules(day_json: str, changed_person: str = "") -> str:
     day["evening"]["marine"] = m_eve
     day["evening"]["guillaume"] = g_eve
 
-    # Gestion automatique de la note Nacira (uniquement Lun/Mar/Jeu soir Bureau + Bureau)
     reminders = day.setdefault("reminders", [])
-    needs_nacira = wd in (0, 1, 3) and m_pm == "Bureau" and g_pm == "Bureau"
-    if needs_nacira:
-        if not any(r.get("text") == NACIRA_NOTE for r in reminders):
-            reminders.append({"text": NACIRA_NOTE, "done": False})
+    needs_evening_opt = wd in (0, 1, 3) and m_pm == "Bureau" and g_pm == "Bureau"
+    if needs_evening_opt:
+        has_choice = any(r.get("text") in (OPT_NACIRA, OPT_EARLY_ANNA) for r in reminders)
+        if not has_choice:
+            reminders.append({"text": OPT_NACIRA, "done": False})
     else:
-        day["reminders"] = [r for r in reminders if r.get("text") != NACIRA_NOTE]
+        day["reminders"] = [
+            r for r in reminders if r.get("text") not in (OPT_NACIRA, OPT_EARLY_ANNA)
+        ]
 
     return json.dumps(day)
 
