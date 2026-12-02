@@ -12,11 +12,11 @@
 </head>
 <body class="bg-slate-50 text-slate-900 pb-24 select-none">
 
-  <!-- Écran de connexion Email + Mot de passe -->
+  <!-- Écran de connexion -->
   <div id="auth-screen" class="hidden min-h-screen flex items-center justify-center p-6">
     <form id="auth-form" autocomplete="on" class="bg-white rounded-2xl shadow-sm border p-6 w-full max-w-sm space-y-4">
       <div>
-        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v5</span></h1>
+        <h1 class="text-xl font-bold">Garde Anna & Antoine <span class="text-xs font-normal text-slate-400">v6</span></h1>
         <p class="text-sm text-slate-500 mt-1">Connecte-toi pour accéder au planning synchronisé.</p>
       </div>
       <div class="space-y-3">
@@ -36,9 +36,10 @@
         <div id="week-label" class="font-bold text-base text-slate-900">Semaine</div>
         <div id="py-status" class="text-[11px] text-slate-400">Chargement Python…</div>
       </div>
-      <div class="flex items-center gap-1.5">
+      <div class="flex items-center gap-1">
+        <button id="notif-btn" title="Notifications" class="px-2.5 h-10 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-semibold flex items-center justify-center">🔔</button>
         <button id="next-week" class="w-10 h-10 rounded-xl bg-slate-100 active:bg-slate-200 text-base font-bold flex items-center justify-center">→</button>
-        <button id="logout-btn" title="Déconnexion" class="w-8 h-10 rounded-xl text-slate-400 text-xs flex items-center justify-center">⏻</button>
+        <button id="logout-btn" title="Déconnexion" class="w-7 h-10 rounded-xl text-slate-400 text-xs flex items-center justify-center">⏻</button>
       </div>
     </header>
 
@@ -69,13 +70,14 @@
 
     const SUPABASE_URL = "https://zhvsrbaverwbgvxpauwd.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_P_ISyHl07hS1BHPfmdDMwg_TexYLA26";
+    // 👇 COLLE ICI TA CLÉ PUBLIQUE VAPID APRÈS L'ÉTAPE 3
+    const VAPID_PUBLIC_KEY = "COLLE_TA_VAPID_PUBLIC_KEY_ICI";
+
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.getRegistrations().then((regs) => {
-        regs.forEach((r) => r.update());
-      });
-      navigator.serviceWorker.register("./sw.js?v=5");
+      navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.update()));
+      navigator.serviceWorker.register("./sw.js?v=6");
     }
 
     let pyodide = null;
@@ -84,8 +86,10 @@
     let editingDay = null;
     let splitMarine = false;
     let splitGuillaume = false;
+    let currentUser = null;
 
-    const NACIRA_NOTE = "Demander une heure en + à Nacira OU demander une sortie anticipée pour Anna";
+    const OPT_NACIRA = "Heure supp Nacira (17h40)";
+    const OPT_EARLY_ANNA = "Sortie anticipée Anna (16h40)";
     const STATUSES = ["", "Bureau", "TT", "Maison", "Cours", "Dépl.", "Congés"];
     const ROUTES = ["", "Anna", "Antoine", "Anna ➔ Antoine", "Antoine ➔ Anna"];
     const MODES = [
@@ -115,20 +119,13 @@
     async function initPython() {
       const statusEl = document.getElementById("py-status");
       try {
-        statusEl.textContent = "1/3 Téléchargement moteur…";
-        pyodide = await loadPyodide({
-          indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/"
-        });
-        statusEl.textContent = "2/3 Lecture logic.py…";
-        const resp = await fetch("./logic.py?v=5", { cache: "no-store" });
+        pyodide = await loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.2/full/" });
+        const resp = await fetch("./logic.py?v=6", { cache: "no-store" });
         if (!resp.ok) throw new Error("logic.py HTTP " + resp.status);
-        const code = await resp.text();
-        statusEl.textContent = "3/3 Initialisation…";
-        pyodide.runPython(code);
+        pyodide.runPython(await resp.text());
         statusEl.textContent = "Python prêt ✓";
         renderWeek();
       } catch (err) {
-        console.error(err);
         statusEl.textContent = "Err : " + (err.message || err);
       }
     }
@@ -136,25 +133,9 @@
     function fallbackDefaultDay(dateStr) {
       const wd = new Date(dateStr + "T12:00:00").getDay();
       if (wd === 3) {
-        return {
-          date: dateStr,
-          marine: { am: "Maison", pm: "Maison", note: "" },
-          guillaume: { am: "Bureau", pm: "Bureau", note: "" },
-          mode: "maison_marine",
-          morning: { marine: "", guillaume: "" },
-          evening: { marine: "", guillaume: "" },
-          reminders: []
-        };
+        return { date: dateStr, marine: { am: "Maison", pm: "Maison", note: "" }, guillaume: { am: "Bureau", pm: "Bureau", note: "" }, mode: "maison_marine", morning: { marine: "", guillaume: "" }, evening: { marine: "", guillaume: "" }, note: "", reminders: [] };
       }
-      return {
-        date: dateStr,
-        marine: { am: "", pm: "", note: "" },
-        guillaume: { am: "", pm: "", note: "" },
-        mode: "normal",
-        morning: { marine: "", guillaume: "" },
-        evening: { marine: "", guillaume: "" },
-        reminders: []
-      };
+      return { date: dateStr, marine: { am: "", pm: "", note: "" }, guillaume: { am: "", pm: "", note: "" }, mode: "normal", morning: { marine: "", guillaume: "" }, evening: { marine: "", guillaume: "" }, note: "", reminders: [] };
     }
 
     function getDayData(dateStr) {
@@ -184,39 +165,32 @@
 
     function runRules(dayObj, changedPerson) {
       if (pyodide) {
-        const out = pyodide.globals.get("apply_status_rules")(JSON.stringify(dayObj), changedPerson);
-        return JSON.parse(out);
+        return JSON.parse(pyodide.globals.get("apply_status_rules")(JSON.stringify(dayObj), changedPerson));
       }
       if (dayObj.mode !== "normal") return dayObj;
-      const wd = new Date(dayObj.date + "T12:00:00").getDay(); // 1=lun, 2=mar, 3=mer, 4=jeu, 5=ven
-      const mAm = dayObj.marine.am, mPm = dayObj.marine.pm;
-      const gAm = dayObj.guillaume.am, gPm = dayObj.guillaume.pm;
-
-      const [mMorn, gMorn] = computeSlotJS(wd, false, mAm, gAm);
-      const [mEve, gEve] = computeSlotJS(wd, true, mPm, gPm);
+      const wd = new Date(dayObj.date + "T12:00:00").getDay();
+      const [mMorn, gMorn] = computeSlotJS(wd, false, dayObj.marine.am, dayObj.guillaume.am);
+      const [mEve, gEve] = computeSlotJS(wd, true, dayObj.marine.pm, dayObj.guillaume.pm);
       dayObj.morning.marine = mMorn;
       dayObj.morning.guillaume = gMorn;
       dayObj.evening.marine = mEve;
       dayObj.evening.guillaume = gEve;
 
       dayObj.reminders = dayObj.reminders || [];
-      const needsNacira = [1, 2, 4].includes(wd) && mPm === "Bureau" && gPm === "Bureau";
-      if (needsNacira) {
-        if (!dayObj.reminders.some((r) => r.text === NACIRA_NOTE)) {
-          dayObj.reminders.push({ text: NACIRA_NOTE, done: false });
+      const needsOpt = [1, 2, 4].includes(wd) && dayObj.marine.pm === "Bureau" && dayObj.guillaume.pm === "Bureau";
+      if (needsOpt) {
+        if (!dayObj.reminders.some((r) => r.text === OPT_NACIRA || r.text === OPT_EARLY_ANNA)) {
+          dayObj.reminders.push({ text: OPT_NACIRA, done: false });
         }
       } else {
-        dayObj.reminders = dayObj.reminders.filter((r) => r.text !== NACIRA_NOTE);
+        dayObj.reminders = dayObj.reminders.filter((r) => r.text !== OPT_NACIRA && r.text !== OPT_EARLY_ANNA);
       }
       return dayObj;
     }
 
     async function loadDays() {
       const { data, error } = await supabase.from("days").select("date_key, payload");
-      if (error) {
-        alert("Erreur lecture Supabase : " + error.message);
-        return;
-      }
+      if (error) { alert("Erreur lecture Supabase : " + error.message); return; }
       if (data) data.forEach((row) => (daysMap[row.date_key] = row.payload));
       renderWeek();
     }
@@ -299,6 +273,10 @@
           trajetsHTML = `<div class="text-xs font-medium bg-indigo-50 text-indigo-700 px-3 py-1.5 rounded-xl">${mLabel}</div>`;
         }
 
+        const specialNoteHTML = day.note
+          ? `<div class="text-xs bg-purple-50 text-purple-900 border border-purple-200 px-2.5 py-1.5 rounded-xl">📝 ${day.note}</div>`
+          : "";
+
         card.innerHTML = `
           <div class="flex justify-between items-center gap-2">
             <div class="flex items-center gap-2">
@@ -312,6 +290,7 @@
             <span class="bg-sky-50 text-sky-800 px-2.5 py-0.5 rounded-lg"><b>Guillaume:</b> ${fmtWork(day.guillaume)}</span>
           </div>
           ${trajetsHTML}
+          ${specialNoteHTML}
           ${reminderChips ? `<div class="flex flex-wrap gap-1 pt-1">${reminderChips}</div>` : ""}
         `;
         list.appendChild(card);
@@ -335,6 +314,14 @@
       }
     }
 
+    function setEveningChoice(choiceText) {
+      editingDay.reminders = (editingDay.reminders || []).filter(
+        (r) => r.text !== OPT_NACIRA && r.text !== OPT_EARLY_ANNA
+      );
+      if (choiceText) editingDay.reminders.push({ text: choiceText, done: false });
+      renderDrawerBody();
+    }
+
     function openDrawer(key) {
       editingDay = JSON.parse(JSON.stringify(getDayData(key)));
       splitMarine = editingDay.marine.am !== editingDay.marine.pm;
@@ -346,6 +333,11 @@
 
     function renderDrawerBody() {
       const b = document.getElementById("drawer-body");
+      const wd = new Date(editingDay.date + "T12:00:00").getDay();
+      const isMonTueThu = [1, 2, 4].includes(wd);
+      const hasNacira = (editingDay.reminders || []).some((r) => r.text === OPT_NACIRA);
+      const hasEarlyAnna = (editingDay.reminders || []).some((r) => r.text === OPT_EARLY_ANNA);
+
       const select = (opts, val, idOrCls, placeholder = "—") =>
         `<select class="${idOrCls} border rounded-lg px-2 py-2 text-xs bg-white w-full">${opts.map((o) => `<option value="${o}" ${o === val ? "selected" : ""}>${o || placeholder}</option>`).join("")}</select>`;
 
@@ -358,7 +350,6 @@
         </div>
 
         <div class="space-y-3 pt-1">
-          <!-- Bloc Marine -->
           <div class="bg-pink-50/60 border border-pink-100 rounded-xl p-3 space-y-2">
             <div class="flex items-center justify-between">
               <span class="font-bold text-xs text-pink-800">Marine</span>
@@ -372,12 +363,9 @@
                 <div><span class="text-[10px] text-slate-500">Matin</span>${select(STATUSES, editingDay.marine.am, "ed-m-am", "Choisir…")}</div>
                 <div><span class="text-[10px] text-slate-500">Après-midi</span>${select(STATUSES, editingDay.marine.pm, "ed-m-pm", "Choisir…")}</div>
               </div>
-            ` : `
-              <div>${select(STATUSES, editingDay.marine.am, "ed-m-day", "Journée entière…")}</div>
-            `}
+            ` : `<div>${select(STATUSES, editingDay.marine.am, "ed-m-day", "Journée entière…")}</div>`}
           </div>
 
-          <!-- Bloc Guillaume -->
           <div class="bg-sky-50/60 border border-sky-100 rounded-xl p-3 space-y-2">
             <div class="flex items-center justify-between">
               <span class="font-bold text-xs text-sky-800">Guillaume</span>
@@ -391,9 +379,7 @@
                 <div><span class="text-[10px] text-slate-500">Matin</span>${select(STATUSES, editingDay.guillaume.am, "ed-g-am", "Choisir…")}</div>
                 <div><span class="text-[10px] text-slate-500">Après-midi</span>${select(STATUSES, editingDay.guillaume.pm, "ed-g-pm", "Choisir…")}</div>
               </div>
-            ` : `
-              <div>${select(STATUSES, editingDay.guillaume.am, "ed-g-day", "Journée entière…")}</div>
-            `}
+            ` : `<div>${select(STATUSES, editingDay.guillaume.am, "ed-g-day", "Journée entière…")}</div>`}
           </div>
         </div>
 
@@ -411,10 +397,28 @@
           </div>
         </div>` : ""}
 
+        ${isMonTueThu && editingDay.mode === "normal" ? `
+        <div class="space-y-1.5 pt-2 border-t">
+          <div class="font-semibold text-xs text-slate-500">ORGANISATION SOIR (17h40 vs 16h40)</div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" id="btn-opt-nacira" class="px-2.5 py-2 rounded-xl border text-xs font-medium text-left ${hasNacira ? "bg-amber-100 border-amber-400 text-amber-950 font-semibold" : "bg-white border-slate-200 text-slate-600"}">
+              ⏰ Heure supp Nacira (17h40)
+            </button>
+            <button type="button" id="btn-opt-early" class="px-2.5 py-2 rounded-xl border text-xs font-medium text-left ${hasEarlyAnna ? "bg-amber-100 border-amber-400 text-amber-950 font-semibold" : "bg-white border-slate-200 text-slate-600"}">
+              🏫 Sortie anticipée Anna (16h40)
+            </button>
+          </div>
+        </div>` : ""}
+
+        <div class="space-y-1.5 pt-2 border-t">
+          <div class="font-semibold text-xs text-slate-500">NOTE SPÉCIALE (CAS PARTICULIER)</div>
+          <input id="ed-note" value="${(editingDay.note || "").replace(/"/g, "&quot;")}" placeholder="Ex: Mami va les chercher, danse Anna…" class="border rounded-xl px-3 py-2 text-xs w-full bg-purple-50/40" />
+        </div>
+
         <div class="space-y-2 pt-2 border-t">
-          <div class="font-semibold text-xs text-slate-500">RAPPELS DU JOUR</div>
+          <div class="font-semibold text-xs text-slate-500">RAPPELS / À NE PAS OUBLIER</div>
           <div class="flex gap-2">
-            <input id="new-rem" placeholder="Ex: Sortie anticipée Anna" class="border rounded-xl px-3 py-1.5 text-xs flex-1" />
+            <input id="new-rem" placeholder="Ex: Prévoir pique-nique" class="border rounded-xl px-3 py-1.5 text-xs flex-1" />
             <button id="add-rem" type="button" class="bg-slate-200 px-3 rounded-xl text-xs font-bold">+</button>
           </div>
           <div id="rem-items" class="space-y-1">
@@ -428,6 +432,12 @@
       `;
 
       b.querySelector("#ed-mode").onchange = (e) => { editingDay.mode = e.target.value; renderDrawerBody(); };
+      b.querySelector("#ed-note").oninput = (e) => { editingDay.note = e.target.value; };
+
+      if (isMonTueThu && editingDay.mode === "normal") {
+        b.querySelector("#btn-opt-nacira").onclick = () => setEveningChoice(hasNacira ? "" : OPT_NACIRA);
+        b.querySelector("#btn-opt-early").onclick = () => setEveningChoice(hasEarlyAnna ? "" : OPT_EARLY_ANNA);
+      }
 
       b.querySelector("#chk-split-m").onchange = (e) => {
         splitMarine = e.target.checked;
@@ -490,45 +500,80 @@
       const { error } = await supabase
         .from("days")
         .upsert({ date_key: key, payload, updated_at: new Date().toISOString() }, { onConflict: "date_key" });
+      statusEl.textContent = error ? "Erreur sauvegarde !" : "Enregistré ✓";
+    }
+
+    // --- Gestion des Notifications Push iOS ---
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = atob(base64);
+      return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)));
+    }
+
+    async function enablePushNotifications() {
+      if (!("Notification" in window) || !("PushManager" in window)) {
+        alert("Sur iPhone, ouvre l'application depuis l'icône sur ton écran d'accueil pour activer les notifications.");
+        return;
+      }
+      if (!VAPID_PUBLIC_KEY || VAPID_PUBLIC_KEY.includes("COLLE_TA")) {
+        alert("Colle d'abord ta VAPID_PUBLIC_KEY dans index.html (Étape 3).");
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        alert("Notifications refusées. Tu peux les autoriser dans Réglages → Garde Anna & Antoine.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+
+      const email = (currentUser?.email || "").toLowerCase();
+      const parent = email.includes("marine") ? "marine" : email.includes("guillaume") ? "guillaume" : (confirm("Clique OK si cet iPhone est celui de Marine, ou Annuler pour Guillaume") ? "marine" : "guillaume");
+
+      const { error } = await supabase.from("push_subscriptions").upsert({
+        user_id: currentUser.id,
+        parent,
+        subscription: sub.toJSON(),
+        updated_at: new Date().toISOString()
+      }, { onConflict: "user_id" });
+
       if (error) {
-        statusEl.textContent = "Erreur sauvegarde !";
-        alert("Impossible d'enregistrer dans Supabase : " + error.message);
+        alert("Erreur enregistrement notif : " + error.message);
       } else {
-        statusEl.textContent = "Enregistré ✓";
+        document.getElementById("notif-btn").textContent = "🔔 ✓";
+        alert(`Notifications activées pour ${parent === "marine" ? "Marine" : "Guillaume"} !`);
       }
     }
 
-    document.getElementById("save-day").onclick = async () => {
-      document.getElementById("drawer").classList.add("hidden");
-      await saveDayToDB(editingDay.date, editingDay);
-    };
-
+    document.getElementById("notif-btn").onclick = enablePushNotifications;
+    document.getElementById("save-day").onclick = async () => { document.getElementById("drawer").classList.add("hidden"); await saveDayToDB(editingDay.date, editingDay); };
     document.getElementById("close-drawer").onclick = () => document.getElementById("drawer").classList.add("hidden");
     document.getElementById("prev-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() - 7); renderWeek(); };
     document.getElementById("next-week").onclick = () => { currentMonday.setDate(currentMonday.getDate() + 7); renderWeek(); };
-    document.getElementById("logout-btn").onclick = async () => {
-      await supabase.auth.signOut();
-      location.reload();
-    };
+    document.getElementById("logout-btn").onclick = async () => { await supabase.auth.signOut(); location.reload(); };
 
     document.getElementById("auth-form").addEventListener("submit", async (e) => {
       e.preventDefault();
       const btn = document.getElementById("login-btn");
       const msg = document.getElementById("auth-msg");
-      const email = document.getElementById("email-input").value.trim();
-      const password = document.getElementById("password-input").value;
-
       btn.disabled = true;
       btn.textContent = "Connexion…";
       msg.classList.add("hidden");
-
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: document.getElementById("email-input").value.trim(),
+        password: document.getElementById("password-input").value
+      });
       if (error) {
         msg.textContent = "Erreur : " + error.message;
         msg.classList.remove("hidden");
         btn.disabled = false;
         btn.textContent = "Se connecter";
       } else {
+        currentUser = data.user;
         document.getElementById("auth-screen").classList.add("hidden");
         startApp();
       }
@@ -536,25 +581,22 @@
 
     async function startApp() {
       document.getElementById("app-screen").classList.remove("hidden");
+      if ("Notification" in window && Notification.permission === "granted") {
+        document.getElementById("notif-btn").textContent = "🔔 ✓";
+      }
       await loadDays();
       if (!pyodide) initPython();
-
       supabase.channel("days-sync")
         .on("postgres_changes", { event: "*", schema: "public", table: "days" }, (payload) => {
-          if (payload.new?.date_key) {
-            daysMap[payload.new.date_key] = payload.new.payload;
-            renderWeek();
-          }
+          if (payload.new?.date_key) { daysMap[payload.new.date_key] = payload.new.payload; renderWeek(); }
         })
         .subscribe();
     }
 
     async function boot() {
       const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        document.getElementById("auth-screen").classList.remove("hidden");
-        return;
-      }
+      if (!session) { document.getElementById("auth-screen").classList.remove("hidden"); return; }
+      currentUser = session.user;
       startApp();
     }
     boot();
