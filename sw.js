@@ -1,4 +1,4 @@
-const CACHE = "garde-aa-v3";
+const CACHE = "garde-aa-v6";
 const ASSETS = ["./", "./index.html", "./logic.py", "./manifest.json"];
 
 self.addEventListener("install", (e) => {
@@ -25,5 +25,26 @@ self.addEventListener("fetch", (e) => {
         return res;
       })
       .catch(() => caches.match(e.request))
+  );
+});
+
+self.addEventListener("push", (e) => {
+  const data = e.data ? e.data.json() : {};
+  e.waitUntil(
+    self.registration.showNotification(data.title || "Garde Anna & Antoine", {
+      body: data.body || "",
+      tag: data.tag || "garde-aa",
+      renotify: true
+    })
+  );
+});
+
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      if (list.length) return list[0].focus();
+      return clients.openWindow("./");
+    })
   );
 });
